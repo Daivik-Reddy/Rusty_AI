@@ -30,7 +30,7 @@ impl AppConfig {
         // Prefer GROQ_API_KEY, falling back to generic LLM_API_KEY.
         let groq_api_key = non_empty_env("GROQ_API_KEY").or_else(|| non_empty_env("LLM_API_KEY"));
 
-        let default_model = env_or("LLM_MODEL", "llama-3.3-70b-versatile");
+        let default_model = env_or("LLM_MODEL", "openai/gpt-oss-120b");
         let groq_base_url = env_or(
             "GROQ_BASE_URL",
             "https://api.groq.com/openai/v1/chat/completions",
@@ -82,7 +82,7 @@ mod tests {
             port: 8080,
             llm_provider: "groq".to_string(),
             groq_api_key: None,
-            default_model: "llama-3.3-70b-versatile".to_string(),
+            default_model: "openai/gpt-oss-120b".to_string(),
             groq_base_url: "https://api.groq.com/openai/v1/chat/completions".to_string(),
             data_dir: PathBuf::from("../data"),
             frontend_dir: PathBuf::from("../frontend"),

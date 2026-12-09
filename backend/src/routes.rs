@@ -1,11 +1,10 @@
-use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{KeepAlive, Sse};
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::stream::BoxStream;
 use serde::Serialize;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
@@ -86,7 +85,7 @@ async fn chat_complete_handler(
 async fn chat_stream_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ChatRequest>,
-) -> Result<Sse<BoxStream<'static, Result<Event, Infallible>>>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
     let stream = state.llm.chat_stream(req).await?;
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
@@ -108,7 +107,7 @@ mod tests {
             port: 8080,
             llm_provider: "groq".to_string(),
             groq_api_key: None,
-            default_model: "llama-3.3-70b-versatile".to_string(),
+            default_model: "openai/gpt-oss-120b".to_string(),
             groq_base_url: "https://api.groq.com/openai/v1/chat/completions".to_string(),
             data_dir: PathBuf::from("../data"),
             frontend_dir: PathBuf::from("../frontend"),

@@ -23,24 +23,24 @@ pub struct ModelInfo {
 
 pub const SUPPORTED_MODELS: &[ModelInfo] = &[
     ModelInfo {
-        id: "llama-3.3-70b-versatile",
-        label: "Llama 3.3 70B Versatile",
-        description: "Flagship reasoning, coding, and nuanced responses (Default)",
+        id: "openai/gpt-oss-120b",
+        label: "GPT-OSS 120B",
+        description: "Flagship 120B reasoning, architecture & coding (131K ctx, Default)",
     },
     ModelInfo {
-        id: "llama-3.1-8b-instant",
-        label: "Llama 3.1 8B Instant",
-        description: "Ultra-low latency for rapid responses",
+        id: "openai/gpt-oss-20b",
+        label: "GPT-OSS 20B",
+        description: "Ultra-fast 20B LPU inference (131K ctx)",
     },
     ModelInfo {
-        id: "qwen/qwen3-32b",
-        label: "Qwen 3 32B",
-        description: "Strong multilingual and structured coding model",
+        id: "qwen/qwen3.8-27b",
+        label: "Qwen 3.8 27B",
+        description: "Alibaba Qwen 3.8 27B coding & multilingual (131K ctx)",
     },
     ModelInfo {
-        id: "meta-llama/llama-4-scout-17b-16e-instruct",
-        label: "Llama 4 Scout 17B",
-        description: "Fast next-gen instruction model",
+        id: "allam-2-7b",
+        label: "ALLaM 2 7B",
+        description: "Compact fast 7B model (4K ctx)",
     },
 ];
 
@@ -67,6 +67,8 @@ pub struct ChatRequest {
 pub struct ChatCompletionResponse {
     pub model: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
     pub usage: Option<TokenUsage>,
 }
 
@@ -95,7 +97,14 @@ struct GroqNonStreamResponse {
 
 #[derive(Debug, Deserialize)]
 struct GroqNonStreamChoice {
-    message: ChatMessage,
+    message: GroqChoiceMessage,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroqChoiceMessage {
+    content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +126,8 @@ struct GroqStreamChoice {
 struct GroqDelta {
     #[serde(default)]
     content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,6 +141,7 @@ struct GroqExtension {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEventPayload {
     Meta { model: String },
+    Reasoning { content: String },
     Delta { content: String },
     Done { finish_reason: Option<String> },
     Error { message: String },
@@ -228,7 +240,7 @@ impl GroqClient {
         let model = self.resolve_model(req.model.as_deref());
         let messages = Self::prepare_messages(&req)?;
         let temperature = req.temperature.unwrap_or(0.6).clamp(0.0, 2.0);
-        let max_tokens = req.max_tokens.unwrap_or(2048).clamp(1, 8192);
+        let max_tokens = req.max_tokens.unwrap_or(4096).clamp(1, 8192);
 
         let payload = GroqPayload {
             model: &model,
@@ -264,16 +276,17 @@ impl GroqClient {
             message: format!("Failed to parse Groq JSON response: {e}"),
         })?;
 
-        let content = parsed
-            .choices
-            .into_iter()
-            .next()
-            .map(|c| c.message.content)
+        let first = parsed.choices.into_iter().next();
+        let content = first
+            .as_ref()
+            .and_then(|c| c.message.content.clone())
             .unwrap_or_default();
+        let reasoning = first.and_then(|c| c.message.reasoning);
 
         Ok(ChatCompletionResponse {
             model,
             content,
+            reasoning,
             usage: parsed.usage,
         })
     }
@@ -287,7 +300,7 @@ impl GroqClient {
         let model = self.resolve_model(req.model.as_deref());
         let messages = Self::prepare_messages(&req)?;
         let temperature = req.temperature.unwrap_or(0.6).clamp(0.0, 2.0);
-        let max_tokens = req.max_tokens.unwrap_or(2048).clamp(1, 8192);
+        let max_tokens = req.max_tokens.unwrap_or(4096).clamp(1, 8192);
 
         let payload = GroqPayload {
             model: &model,
@@ -418,6 +431,11 @@ pub fn parse_sse_line(line: &str) -> Option<StreamEventPayload> {
         Ok(chunk) => {
             let _ = chunk.x_groq.as_ref().and_then(|x| x.usage.as_ref());
             if let Some(choice) = chunk.choices.into_iter().next() {
+                if let Some(reasoning) = choice.delta.reasoning {
+                    if !reasoning.is_empty() {
+                        return Some(StreamEventPayload::Reasoning { content: reasoning });
+                    }
+                }
                 if let Some(content) = choice.delta.content {
                     if !content.is_empty() {
                         return Some(StreamEventPayload::Delta { content });
@@ -440,6 +458,7 @@ pub fn parse_sse_line(line: &str) -> Option<StreamEventPayload> {
 fn to_sse_event(payload: &StreamEventPayload) -> Event {
     let event_name = match payload {
         StreamEventPayload::Meta { .. } => "meta",
+        StreamEventPayload::Reasoning { .. } => "reasoning",
         StreamEventPayload::Delta { .. } => "delta",
         StreamEventPayload::Done { .. } => "done",
         StreamEventPayload::Error { .. } => "error",
@@ -456,6 +475,12 @@ mod tests {
     fn parses_delta_and_done_sse_lines() {
         assert_eq!(parse_sse_line(""), None);
         assert_eq!(parse_sse_line(": keepalive"), None);
+        assert_eq!(
+            parse_sse_line(r#"data: {"choices":[{"delta":{"reasoning":"Thinking"}}]}"#),
+            Some(StreamEventPayload::Reasoning {
+                content: "Thinking".to_string()
+            })
+        );
         assert_eq!(
             parse_sse_line(r#"data: {"choices":[{"delta":{"content":"Rust"}}]}"#),
             Some(StreamEventPayload::Delta {
