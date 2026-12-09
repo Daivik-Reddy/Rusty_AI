@@ -1,0 +1,22 @@
+# Rust build artifacts
+/target/
+backend/target/
+**/*.rs.bk
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local ML data, databases & checkpoints
+data/*
+!data/.gitkeep
+*.db
+*.sqlite
+*.safetensors
+
+# Logs & OS/Editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
